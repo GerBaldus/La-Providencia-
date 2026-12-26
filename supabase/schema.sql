@@ -44,6 +44,10 @@ create trigger contratos_updated before update on public.contratos
 -- Solo usuarios logueados pueden ver y modificar datos.
 -- Los usuarios se crean a mano en Authentication → Users (y conviene desactivar el registro público).
 
+-- Permisos de tabla para usuarios logueados (los proyectos nuevos de Supabase no los dan automáticamente)
+grant select, update on public.potreros to authenticated;
+grant select, insert, update, delete on public.contratos to authenticated;
+
 alter table public.potreros  enable row level security;
 alter table public.contratos enable row level security;
 
