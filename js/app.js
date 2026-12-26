@@ -12,6 +12,7 @@ const state = {
   filtro: 'todos',
   editando: null,      // { id, puntos: [[x,y],...] } mientras se editan límites
   formContrato: null,  // contrato en edición (objeto) o null
+  renombrando: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -237,7 +238,24 @@ function initMapaInteraccion() {
   $('#zoom-in').onclick = () => zoomCentro(1 / 1.4);
   $('#zoom-out').onclick = () => zoomCentro(1.4);
   $('#zoom-reset').onclick = encuadrar;
-  new ResizeObserver(encuadrar).observe(svg);
+
+  // Al cambiar el tamaño (barra del navegador del celular, panel que se abre) se mantiene el zoom y el centro
+  let tam = null;
+  new ResizeObserver(() => {
+    const w = svg.clientWidth, h = svg.clientHeight;
+    if (!w || !h) return;
+    if (!tam) { tam = { w, h }; return encuadrar(); }
+    const cx = vb.x + vb.w / 2, cy = vb.y + vb.h / 2;
+    const k = vb.w / tam.w;
+    vb.w = w * k; vb.h = h * k;
+    vb.x = cx - vb.w / 2; vb.y = cy - vb.h / 2;
+    tam = { w, h };
+    aplicarViewBox();
+  }).observe(svg);
+
+  // Safari en iPhone: evitar que el pellizco haga zoom a toda la página en lugar del mapa
+  for (const ev of ['gesturestart', 'gesturechange']) svg.addEventListener(ev, (e) => e.preventDefault());
+  svg.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 }
 
 // ================= Render del mapa =================
@@ -414,7 +432,9 @@ function panelDetalle(p) {
     <div class="panel-head">
       <button class="btn ghost small" id="btn-volver">← Todos los potreros</button>
       <div class="titulo">
-        <h2>${esc(p.nombre)}</h2>
+        ${state.renombrando
+          ? `<form id="form-nombre" class="form-nombre"><input name="nombre" value="${esc(p.nombre)}" maxlength="60" required /><button class="btn primary small">Guardar</button><button type="button" class="btn small" id="btn-cancelar-nombre">✕</button></form>`
+          : `<h2>${esc(p.nombre)}</h2><button class="btn ghost small" id="btn-renombrar" title="Cambiar nombre">✎</button>`}
         <span class="chip ${est}">${ESTADO_LABEL[est]}</span>
       </div>
       <div class="grid2 resumen">
@@ -447,6 +467,7 @@ function panelDetalle(p) {
 function seleccionar(id) {
   state.selectedId = id;
   state.formContrato = null;
+  state.renombrando = false;
   renderMapa();
   renderPanel();
   document.body.classList.toggle('panel-abierto', id != null);
@@ -502,6 +523,14 @@ function initPanelEventos() {
         return;
       }
       case 'btn-editar-limites': return iniciarEdicion();
+      case 'btn-renombrar': {
+        state.renombrando = true;
+        renderPanel();
+        const inp = $('#form-nombre input');
+        inp.focus(); inp.select();
+        return;
+      }
+      case 'btn-cancelar-nombre': state.renombrando = false; return renderPanel();
     }
   });
 
@@ -516,6 +545,20 @@ function initPanelEventos() {
   });
 
   panel.addEventListener('submit', async (e) => {
+    if (e.target.id === 'form-nombre') {
+      e.preventDefault();
+      const nombre = e.target.nombre.value.trim();
+      if (!nombre) return;
+      try {
+        const upd = await store.updatePotrero(state.selectedId, { nombre });
+        Object.assign(state.potreros.find((p) => p.id === state.selectedId), upd);
+        state.renombrando = false;
+        renderMapa();
+        renderPanel();
+        toast('Nombre actualizado');
+      } catch (err) { toast(err.message, 'err'); }
+      return;
+    }
     if (e.target.id !== 'form-contrato') return;
     e.preventDefault();
     const fd = new FormData(e.target);

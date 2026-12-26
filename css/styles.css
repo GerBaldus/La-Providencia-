@@ -135,6 +135,9 @@ body.editando .label { display: none; }
 .panel-head { display: grid; gap: 10px; }
 .panel-head > .btn.ghost { justify-self: start; padding-left: 0; }
 .titulo { display: flex; align-items: center; gap: 10px; }
+.titulo h2 { overflow-wrap: anywhere; }
+.form-nombre { display: flex; gap: 6px; flex: 1; }
+.form-nombre input { font-size: 17px; font-weight: 600; padding: 5px 8px; }
 .resumen { background: var(--bg); padding: 10px 12px; border-radius: var(--radius); }
 .sec-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .sec-head h3 { margin: 0; }
