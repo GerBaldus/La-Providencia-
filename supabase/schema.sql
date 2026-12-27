@@ -28,6 +28,20 @@ create table if not exists public.contratos (
   constraint fechas_validas check (fecha_fin >= fecha_inicio)
 );
 
+create table if not exists public.pagos (
+  id           bigint generated always as identity primary key,
+  contrato_id  bigint not null references public.contratos(id) on delete cascade,
+  fecha_pago   date not null default current_date,
+  cubre_desde  date not null,
+  cubre_hasta  date not null,
+  monto        text,
+  notas        text,
+  created_at   timestamptz not null default now(),
+  constraint periodo_valido check (cubre_hasta >= cubre_desde)
+);
+
+create index if not exists pagos_contrato_idx on public.pagos (contrato_id, cubre_hasta);
+
 create index if not exists contratos_potrero_idx on public.contratos (potrero_id, fecha_fin);
 
 create or replace function public.set_updated_at() returns trigger
@@ -47,9 +61,11 @@ create trigger contratos_updated before update on public.contratos
 -- Permisos de tabla para usuarios logueados (los proyectos nuevos de Supabase no los dan automáticamente)
 grant select, update on public.potreros to authenticated;
 grant select, insert, update, delete on public.contratos to authenticated;
+grant select, insert, update, delete on public.pagos to authenticated;
 
 alter table public.potreros  enable row level security;
 alter table public.contratos enable row level security;
+alter table public.pagos     enable row level security;
 
 drop policy if exists "potreros_leer" on public.potreros;
 create policy "potreros_leer" on public.potreros for select to authenticated using (true);
@@ -58,6 +74,9 @@ create policy "potreros_editar" on public.potreros for update to authenticated u
 
 drop policy if exists "contratos_todo" on public.contratos;
 create policy "contratos_todo" on public.contratos for all to authenticated using (true) with check (true);
+
+drop policy if exists "pagos_todo" on public.pagos;
+create policy "pagos_todo" on public.pagos for all to authenticated using (true) with check (true);
 
 -- ============ Datos iniciales: 21 potreros ============
 

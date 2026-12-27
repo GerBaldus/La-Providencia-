@@ -8,6 +8,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const state = {
   potreros: [],
   contratos: [],
+  pagos: [],
   selectedId: null,
   filtro: 'todos',
   editando: null,      // { id, puntos: [[x,y],...] } mientras se editan límites
@@ -40,6 +41,12 @@ function sumarMeses(iso, meses) {
   const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
   d.setDate(Math.min(dia, ultimo));
   d.setDate(d.getDate() - 1); // un contrato de 12 meses desde el 1/1 termina el 31/12
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function sumarDias(iso, n) {
+  const d = toDate(iso);
+  d.setDate(d.getDate() + n);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
@@ -86,6 +93,28 @@ function estadoPotrero(id) {
 }
 
 const ESTADO_LABEL = { libre: 'Libre', alquilado: 'Alquilado', vence: 'Por vencer' };
+
+// ----- Pagos -----
+
+const pagosDe = (contratoId) => state.pagos
+  .filter((g) => g.contrato_id === contratoId)
+  .sort((a, b) => b.cubre_hasta.localeCompare(a.cubre_hasta));
+
+// Situación de pago de un contrato:
+//   pagadoHasta: último día cubierto (o null), proximo: { desde, hasta } del siguiente mes a pagar (o null si está todo pago),
+//   debe: true si hay días ya transcurridos sin pagar, diasDeuda: cuántos.
+function estadoPago(c) {
+  const pagos = pagosDe(c.id);
+  const pagadoHasta = pagos.length ? pagos[0].cubre_hasta : null;
+  const desde = pagadoHasta ? sumarDias(pagadoHasta, 1) : c.fecha_inicio;
+  const proximo = desde > c.fecha_fin ? null : { desde, hasta: [sumarMeses(desde, 1), c.fecha_fin].sort()[0] };
+  const hoy = hoyISO();
+  const debe = !!proximo && desde <= hoy;
+  const diasDeuda = debe ? diasEntre(desde, [hoy, c.fecha_fin].sort()[0]) : 0;
+  return { pagos, pagadoHasta, proximo, debe, diasDeuda };
+}
+
+const potreroDebe = (id) => contratosDe(id).some((c) => estadoPago(c).debe);
 
 function centroide(pts) {
   let a = 0, cx = 0, cy = 0;
@@ -281,12 +310,12 @@ function renderMapa() {
     if (state.filtro !== 'todos' && est !== state.filtro) cls.push('atenuado');
 
     const poly = el('polygon', { points: pts.map((v) => v.join(',')).join(' '), class: cls.join(' '), 'data-id': p.id });
-    poly.appendChild(el('title', {}, `${p.nombre} · ${ESTADO_LABEL[est]}`));
+    poly.appendChild(el('title', {}, `${p.nombre} · ${ESTADO_LABEL[est]}${potreroDebe(p.id) ? ' · Pago pendiente' : ''}`));
     gP.appendChild(poly);
 
     const [cx, cy] = centroide(pts);
     const g = el('g', { class: 'label', transform: `translate(${cx},${cy}) scale(${Math.min(K, 1.8)})` });
-    g.appendChild(el('circle', { r: 11, class: `label-bg ${est}` }));
+    g.appendChild(el('circle', { r: 11, class: `label-bg ${est}${potreroDebe(p.id) ? ' debe' : ''}` }));
     g.appendChild(el('text', { 'text-anchor': 'middle', dy: '0.35em' }, p.id));
     gL.appendChild(g);
   }
@@ -306,6 +335,7 @@ function renderMapa() {
 function renderStats() {
   const totalHa = state.potreros.reduce((s, p) => s + Number(p.superficie_ha), 0);
   let haAlq = 0, cabezas = 0, porVencer = 0;
+  const deudores = state.contratos.filter((c) => estadoPago(c).debe).length;
   for (const p of state.potreros) {
     const v = vigentes(p.id);
     if (v.length) haAlq += Number(p.superficie_ha);
@@ -317,7 +347,8 @@ function renderStats() {
     <div class="stat"><span>Superficie</span><b>${fmtNum(totalHa, 1)} ha</b></div>
     <div class="stat"><span>Alquilado</span><b>${fmtNum(haAlq, 1)} ha <small>(${fmtNum(pct)}%)</small></b></div>
     <div class="stat"><span>Vacunos</span><b>${fmtNum(cabezas)}</b></div>
-    <div class="stat ${porVencer ? 'alerta' : ''}"><span>Por vencer</span><b>${porVencer}</b></div>`;
+    <div class="stat ${porVencer ? 'alerta' : ''}"><span>Por vencer</span><b>${porVencer}</b></div>
+    <div class="stat ${deudores ? 'deuda' : ''}"><span>Pagos pendientes</span><b>${deudores}</b></div>`;
 }
 
 // ================= Panel lateral =================
@@ -342,7 +373,7 @@ function panelLista() {
       const resta = v.length ? Math.min(...v.map((c) => diasEntre(hoy, c.fecha_fin))) : null;
       return `<tr data-sel="${p.id}">
         <td><b>${esc(p.nombre)}</b><div class="muted small">${fmtNum(p.superficie_ha, 2)} ha</div></td>
-        <td><span class="chip ${est}">${ESTADO_LABEL[est]}</span>${inq ? `<div class="small">${esc(inq)}</div>` : ''}</td>
+        <td><span class="chip ${est}">${ESTADO_LABEL[est]}</span>${potreroDebe(p.id) ? ' <span class="chip debe">Debe</span>' : ''}${inq ? `<div class="small">${esc(inq)}</div>` : ''}</td>
         <td class="num">${v.length ? fmtNum(cab) : '—'}</td>
         <td class="num">${resta != null ? `${fmtNum(resta)} d` : '—'}</td>
       </tr>`;
@@ -392,6 +423,32 @@ function tarjetaContrato(c) {
       </div>
       ${estado === 'finalizado' ? '' : `<div class="barra"><i style="width:${avance}%"></i></div>`}
       <div class="small">${detalle}</div>
+      ${bloquePagos(c)}
+    </div>`;
+}
+
+function bloquePagos(c) {
+  const ep = estadoPago(c);
+  let situacion;
+  if (!ep.proximo) situacion = '<span class="pago-ok">✓ Contrato pagado completo</span>';
+  else if (ep.debe) situacion = `<span class="pago-debe">Pago pendiente desde ${ep.diasDeuda ? `el ${fmtFecha(ep.proximo.desde)} (${fmtNum(ep.diasDeuda)} ${ep.diasDeuda === 1 ? 'día' : 'días'})` : 'hoy'}</span>`;
+  else if (ep.pagadoHasta) situacion = `<span class="pago-ok">✓ Pagado hasta el ${fmtFecha(ep.pagadoHasta)}</span>`;
+  else situacion = `<span class="muted">Primer pago a partir del ${fmtFecha(ep.proximo.desde)}</span>`;
+
+  const historial = ep.pagos.map((g, i) => `
+    <li>
+      <span>${fmtFecha(g.cubre_desde)} → ${fmtFecha(g.cubre_hasta)}</span>
+      <span class="muted small">pagado el ${fmtFecha(g.fecha_pago)}</span>
+      ${i === 0 ? `<button class="btn ghost small" data-borrar-pago="${g.id}" title="Deshacer este pago">Deshacer</button>` : ''}
+    </li>`).join('');
+
+  return `
+    <div class="pagos ${ep.debe ? 'debe' : ''}">
+      <div class="pagos-top">
+        <div class="small">${situacion}</div>
+        ${ep.proximo ? `<button class="btn small ${ep.debe ? 'primary' : ''}" data-pagar="${c.id}">✓ Marcar pagado hasta ${fmtFecha(ep.proximo.hasta)}</button>` : ''}
+      </div>
+      ${ep.pagos.length ? `<details><summary class="small">Historial de pagos (${ep.pagos.length})</summary><ul class="lista-pagos">${historial}</ul></details>` : ''}
     </div>`;
 }
 
@@ -489,6 +546,32 @@ function initPanelEventos() {
     if (fila) return seleccionar(Number(fila.dataset.sel));
     const f = t.closest('[data-filtro]');
     if (f) { state.filtro = f.dataset.filtro; renderMapa(); renderPanel(); return; }
+    const pg = t.closest('[data-pagar]');
+    if (pg) {
+      const c = state.contratos.find((x) => x.id === Number(pg.dataset.pagar));
+      const { proximo } = estadoPago(c);
+      if (!proximo) return;
+      pg.disabled = true;
+      try {
+        const nuevo = await store.savePago({ contrato_id: c.id, fecha_pago: hoyISO(), cubre_desde: proximo.desde, cubre_hasta: proximo.hasta });
+        state.pagos.unshift(nuevo);
+        renderTodo();
+        toast(`Pago registrado hasta el ${fmtFecha(proximo.hasta)}`);
+      } catch (err) { pg.disabled = false; toast(err.message, 'err'); }
+      return;
+    }
+    const bp = t.closest('[data-borrar-pago]');
+    if (bp) {
+      const id = Number(bp.dataset.borrarPago);
+      if (!confirm('¿Deshacer este pago?')) return;
+      try {
+        await store.deletePago(id);
+        state.pagos = state.pagos.filter((g) => g.id !== id);
+        renderTodo();
+        toast('Pago deshecho');
+      } catch (err) { toast(err.message, 'err'); }
+      return;
+    }
     const ed = t.closest('[data-editar-contrato]');
     if (ed) {
       state.formContrato = { ...state.contratos.find((c) => c.id === Number(ed.dataset.editarContrato)) };
@@ -508,6 +591,7 @@ function initPanelEventos() {
         try {
           await store.deleteContrato(state.formContrato.id);
           state.contratos = state.contratos.filter((c) => c.id !== state.formContrato.id);
+          state.pagos = state.pagos.filter((g) => g.contrato_id !== state.formContrato.id);
           state.formContrato = null;
           renderTodo();
           toast('Alquiler borrado');
@@ -624,6 +708,8 @@ async function arrancarApp() {
     const data = await store.loadAll();
     state.potreros = data.potreros.map((p) => ({ ...p, superficie_ha: Number(p.superficie_ha) }));
     state.contratos = data.contratos;
+    state.pagos = data.pagos || [];
+    if (data.errorPagos) toast('Falta crear la tabla de pagos en Supabase (supabase/002_pagos.sql)', 'err');
   } catch (err) {
     toast('Error cargando datos: ' + err.message, 'err');
   }

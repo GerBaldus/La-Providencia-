@@ -34,15 +34,17 @@ export async function signOut() {
 export async function loadAll() {
   if (mode === 'demo') {
     const db = await demoDb();
-    return { potreros: db.potreros, contratos: db.contratos };
+    return { potreros: db.potreros, contratos: db.contratos, pagos: (db.pagos ||= []) };
   }
-  const [p, c] = await Promise.all([
+  const [p, c, g] = await Promise.all([
     sb.from('potreros').select('*').order('id'),
     sb.from('contratos').select('*').order('fecha_inicio', { ascending: false }),
+    sb.from('pagos').select('*').order('cubre_hasta', { ascending: false }),
   ]);
   if (p.error) throw p.error;
   if (c.error) throw c.error;
-  return { potreros: p.data, contratos: c.data };
+  // Si la tabla de pagos todavía no se creó, el resto de la app sigue funcionando
+  return { potreros: p.data, contratos: c.data, pagos: g.error ? [] : g.data, errorPagos: g.error };
 }
 
 // ---------- Escritura ----------
@@ -87,10 +89,35 @@ export async function deleteContrato(id) {
   if (mode === 'demo') {
     const db = await demoDb();
     db.contratos = db.contratos.filter((x) => x.id !== id);
+    db.pagos = (db.pagos || []).filter((x) => x.contrato_id !== id);
     demoSave(db);
     return;
   }
   const { error } = await sb.from('contratos').delete().eq('id', id);
+  if (error) throw error;
+}
+
+export async function savePago(pago) {
+  if (mode === 'demo') {
+    const db = await demoDb();
+    const row = { ...pago, id: db.nextId++, created_at: new Date().toISOString() };
+    (db.pagos ||= []).unshift(row);
+    demoSave(db);
+    return { ...row };
+  }
+  const { data, error } = await sb.from('pagos').insert(pago).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function deletePago(id) {
+  if (mode === 'demo') {
+    const db = await demoDb();
+    db.pagos = (db.pagos || []).filter((x) => x.id !== id);
+    demoSave(db);
+    return;
+  }
+  const { error } = await sb.from('pagos').delete().eq('id', id);
   if (error) throw error;
 }
 
@@ -114,6 +141,7 @@ async function demoDb() {
       notas: '',
     })),
     contratos: [],
+    pagos: [],
     nextId: 1,
   };
   demoSave(demoCache);
